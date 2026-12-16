@@ -1,0 +1,61 @@
+# Copyright (C) 2026 Joseph Maloney
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Build WebKit.framework against the engine SDK, as a user would: in stock
+# FreeBSD (its GNUstep is built with clang and libobjc2), install the
+# freebsd15-amd64 SDK from webkit-engine's "continuous" release into the
+# LOCAL domain with webkit-engine's gmake install, then gmake and gmake
+# install this framework there, and build and run tests/link-check against
+# the installed framework.
+name: Build WebKit.framework
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: framework-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  freebsd:
+    name: FreeBSD ${{ matrix.release }} (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['15.1', '15.2']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in FreeBSD ${{ matrix.release }}
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          usesh: true
+          copyback: false
+          prepare: |
+            env ASSUME_ALWAYS_YES=yes pkg install -q gnustep-make gnustep-base gnustep-gui gnustep-back gmake git pkgconf mesa-libs libdrm libepoxy fontconfig freetype2 expat png libxkbcommon gettext-runtime
+          run: |
+            set -e
+            freebsd-version -ku
+            here=$PWD
+            . /usr/local/GNUstep/System/Library/Makefiles/GNUstep.sh
+            # The engine SDK, checked, and installed as webkit-engine installs it.
+            mkdir -p /tmp/sdk && cd /tmp/sdk
+            base=https://github.com/webkit-on-gnustep/webkit-engine/releases/download/continuous
+            fetch -q "$base/webkit-engine-freebsd15-amd64.tar.zst" "$base/webkit-engine-freebsd15-amd64.tar.zst.sha256"
+            sha256 -c "$(cut -d' ' -f1 webkit-engine-freebsd15-amd64.tar.zst.sha256)" webkit-engine-freebsd15-amd64.tar.zst
+            git clone -q --depth 1 https://github.com/webkit-on-gnustep/webkit-engine.git /tmp/webkit-engine
+            cd /tmp/webkit-engine
+            SDK=/tmp/sdk/webkit-engine-freebsd15-amd64.tar.zst gmake
+            gmake install GNUSTEP_INSTALLATION_DOMAIN=LOCAL
+            # The framework, then an application's view of it.
+            cd "$here"
+            gmake
+            gmake install GNUSTEP_INSTALLATION_DOMAIN=LOCAL
+            cd tests
+            gmake
+            ./obj/link-check
