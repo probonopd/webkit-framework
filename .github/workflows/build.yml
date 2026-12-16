@@ -39,7 +39,8 @@ jobs:
           prepare: |
             env ASSUME_ALWAYS_YES=yes pkg install -q gnustep-make gnustep-base gnustep-gui gnustep-back gmake git pkgconf mesa-libs libdrm libepoxy fontconfig freetype2 expat png libxkbcommon gettext-runtime
           run: |
-            set -e
+            # vmactions runs this with -u; GNUstep.sh reads unset variables.
+            set -e +u
             freebsd-version -ku
             here=$PWD
             . /usr/local/GNUstep/System/Library/Makefiles/GNUstep.sh
