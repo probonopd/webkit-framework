@@ -61,11 +61,17 @@ ENGINE_LIBS := $(shell PKG_CONFIG_PATH='$(ENGINE_PKG_CONFIG_PATH)' pkg-config --
 # library path (a system one in another domain, say).
 ENGINE_LIBDIR := $(shell PKG_CONFIG_PATH='$(ENGINE_PKG_CONFIG_PATH)' pkg-config --variable=libdir wpe-webkit-2.0)
 ENGINE_PC_FILE := $(firstword $(wildcard $(addsuffix /wpe-webkit-2.0.pc,$(subst :, ,$(ENGINE_PKG_CONFIG_PATH)))))
+# Cleaning needs no engine.
+# (gnustep-make runs itself again for a clean, with goals such as
+# WebKit.clean.framework.variables.)
+ENGINE_NEEDED := $(strip $(foreach g,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),all),$(if $(findstring clean,$(g)),,$(g))))
+ifneq ($(ENGINE_NEEDED),)
 ifeq ($(ENGINE_PC_FILE),)
 $(error no webkit-engine SDK found: install one into a GNUstep domain (webkit-engine: gmake install), or set PKG_CONFIG_PATH)
 endif
 ifeq ($(ENGINE_LIBS),)
 $(error the webkit-engine SDK ($(ENGINE_PC_FILE)) needs what pkg-config reports above (xkbcommon's headers, for one: libxkbcommon-dev or libxkbcommon))
+endif
 endif
 
 WebKit_OBJCFLAGS += $(ENGINE_CFLAGS)
