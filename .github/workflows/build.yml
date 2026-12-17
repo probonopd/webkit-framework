@@ -75,3 +75,7 @@ jobs:
             # A system's plugin folder (Library/WebKit/GStreamer) is searched.
             mkdir -p "$(gnustep-config --variable=GNUSTEP_LOCAL_LIBRARY)/WebKit/GStreamer"
             ./obj/link-check
+            # With a folder for this computer's architecture in it (as NextBSD's
+            # Software.app installs plugins for both), that one is searched instead.
+            mkdir -p "$(gnustep-config --variable=GNUSTEP_LOCAL_LIBRARY)/WebKit/GStreamer/x86_64-freebsd"
+            ./obj/link-check

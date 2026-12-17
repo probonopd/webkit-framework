@@ -413,7 +413,28 @@ static void watchDownloads(void)
  * process's environment, so the folders that exist go on
  * GST_PLUGIN_PATH_1_0 (after anything already there) before the first page
  * starts one. The engine's GStreamer keeps its own registry, so a system
- * GStreamer's plugins never mix in. */
+ * GStreamer's plugins never mix in.
+ *
+ * A domain that holds plugins for more than one architecture (NextBSD's
+ * Software.app installs them so, for computers of either kind sharing it)
+ * has them in Library/WebKit/GStreamer/<cpu>-<os>: then that folder, this
+ * computer's, goes on the path instead, so GStreamer never tries to load
+ * the other kind's. */
+#if defined(__x86_64__)
+#define PLUGIN_CPU "x86_64"
+#elif defined(__aarch64__)
+#define PLUGIN_CPU "aarch64"
+#else
+#define PLUGIN_CPU "unknown"
+#endif
+#if defined(__FreeBSD__)
+#define PLUGIN_OS "freebsd"
+#elif defined(__linux__)
+#define PLUGIN_OS "linux-gnu"
+#else
+#define PLUGIN_OS "unknown"
+#endif
+
 static void addDomainPluginFolders(void)
 {
     NSArray *libraries = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory,
@@ -429,6 +450,9 @@ static void addDomainPluginFolders(void)
         [folders addObject:[NSString stringWithUTF8String:current]];
     while ((library = [e nextObject]) != nil) {
         NSString *folder = [library stringByAppendingPathComponent:@"WebKit/GStreamer"];
+        NSString *mine = [folder stringByAppendingPathComponent:@PLUGIN_CPU "-" PLUGIN_OS];
+        if ([fm fileExistsAtPath:mine isDirectory:&isDir] && isDir)
+            folder = mine;
         if ([fm fileExistsAtPath:folder isDirectory:&isDir] && isDir
             && ![folders containsObject:folder])
             [folders addObject:folder];
