@@ -50,8 +50,15 @@ endif
 # from there; the RUNPATH stays the real folder.
 ENGINE_PC = wpe-webkit-2.0 wpe-platform-2.0 wpe-platform-headless-2.0
 ENGINE_DOMAINS = USER LOCAL NETWORK SYSTEM
-ENGINE_DOMAIN_LIBS := $(foreach d,$(ENGINE_DOMAINS),$(shell gnustep-config --variable=GNUSTEP_$(d)_LIBRARIES))
-ENGINE_DOMAIN_HEADERS := $(foreach d,$(ENGINE_DOMAINS),$(shell gnustep-config --variable=GNUSTEP_$(d)_HEADERS))
+#
+# ENGINE_ARCH_DIR=<dir> (opt-in, unset by default): an engine installed with
+# webkit-engine's SDK_ARCH_DIR=<dir>, in the domains' Libraries/<dir>, is
+# looked for first. NextBSD's Software.app sets both for its universal
+# installs (an engine per architecture in one domain).
+ENGINE_PLAIN_LIBS := $(foreach d,$(ENGINE_DOMAINS),$(shell gnustep-config --variable=GNUSTEP_$(d)_LIBRARIES))
+ENGINE_PLAIN_HEADERS := $(foreach d,$(ENGINE_DOMAINS),$(shell gnustep-config --variable=GNUSTEP_$(d)_HEADERS))
+ENGINE_DOMAIN_LIBS := $(if $(ENGINE_ARCH_DIR),$(addsuffix /$(ENGINE_ARCH_DIR),$(ENGINE_PLAIN_LIBS))) $(ENGINE_PLAIN_LIBS)
+ENGINE_DOMAIN_HEADERS := $(if $(ENGINE_ARCH_DIR),$(addsuffix /$(ENGINE_ARCH_DIR),$(ENGINE_PLAIN_HEADERS))) $(ENGINE_PLAIN_HEADERS)
 ENGINE_PKG_CONFIG_PATH := $(subst $(eval) ,:,$(strip $(if $(DESTDIR),$(addprefix $(DESTDIR),$(addsuffix /pkgconfig,$(ENGINE_DOMAIN_LIBS)))) $(addsuffix /pkgconfig,$(ENGINE_DOMAIN_LIBS))))$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH))
 ENGINE_STAGED = $(if $(DESTDIR),$(foreach f,$(ENGINE_DOMAIN_LIBS) $(ENGINE_DOMAIN_HEADERS),$(if $(wildcard $(DESTDIR)$(f)),-e 's|\([-][IL]\)$(f)|\1$(DESTDIR)$(f)|g')))
 ENGINE_FIX_PATHS = $(if $(strip $(ENGINE_STAGED)),| sed $(ENGINE_STAGED))
