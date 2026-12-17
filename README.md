@@ -61,7 +61,3 @@ Design notes:
   `-drawRect:` undoes the flip for the bitmap only.
 - Don't call `wpe_view_buffer_rendered()` from a `buffer-rendered` handler:
   it emits that signal.
-
-## License
-
-BSD-2-Clause (see `LICENSE`).
