@@ -52,6 +52,18 @@ jobs:
             git clone -q --depth 1 https://github.com/webkit-on-gnustep/webkit-engine.git /tmp/webkit-engine
             cd /tmp/webkit-engine
             SDK=/tmp/sdk/webkit-engine-freebsd15-amd64.tar.zst gmake
+            # First as Software.app installs: the engine into a staging
+            # folder, then the framework built against it there, linked to
+            # the folder the engine will be in.
+            gmake install GNUSTEP_INSTALLATION_DOMAIN=LOCAL DESTDIR=/tmp/stage
+            cd "$here"
+            gmake GNUSTEP_INSTALLATION_DOMAIN=LOCAL DESTDIR=/tmp/stage
+            libs=$(gnustep-config --variable=GNUSTEP_LOCAL_LIBRARIES)
+            rp=$(find . -name 'libWebKit.so*' -type f | head -1 | xargs readelf -d | grep RUNPATH)
+            echo "staged build: $rp"
+            case $rp in *"$libs"*) ;; *) echo "staged build: RUNPATH isn't $libs"; exit 1 ;; esac
+            gmake clean
+            cd /tmp/webkit-engine
             gmake install GNUSTEP_INSTALLATION_DOMAIN=LOCAL
             # The framework, then an application's view of it.
             cd "$here"
