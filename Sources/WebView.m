@@ -406,7 +406,45 @@ static void watchDownloads(void)
                      G_CALLBACK(onDownloadStarted), NULL);
 }
 
+/* GStreamer plugins a system adds for WebKit (screen sharing, cameras or
+ * sound through its own services) live in Library/WebKit/GStreamer in the
+ * GNUstep domains, outside the engine SDK, so an SDK update leaves them
+ * alone. GStreamer runs in WebKit's web processes, which inherit this
+ * process's environment, so the folders that exist go on
+ * GST_PLUGIN_PATH_1_0 (after anything already there) before the first page
+ * starts one. The engine's GStreamer keeps its own registry, so a system
+ * GStreamer's plugins never mix in. */
+static void addDomainPluginFolders(void)
+{
+    NSArray *libraries = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory,
+                                                             NSAllDomainsMask, YES);
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *folders = [NSMutableArray array];
+    const char *current = g_getenv("GST_PLUGIN_PATH_1_0");
+    NSEnumerator *e = [libraries objectEnumerator];
+    NSString *library;
+    BOOL isDir;
+
+    if (current != NULL && current[0] != '\0')
+        [folders addObject:[NSString stringWithUTF8String:current]];
+    while ((library = [e nextObject]) != nil) {
+        NSString *folder = [library stringByAppendingPathComponent:@"WebKit/GStreamer"];
+        if ([fm fileExistsAtPath:folder isDirectory:&isDir] && isDir
+            && ![folders containsObject:folder])
+            [folders addObject:folder];
+    }
+    if ([folders count] > 0)
+        g_setenv("GST_PLUGIN_PATH_1_0",
+                 [[folders componentsJoinedByString:@":"] fileSystemRepresentation], TRUE);
+}
+
 @implementation WebView
+
++ (void)initialize
+{
+    if (self == [WebView class])
+        addDomainPluginFolders();
+}
 
 - (id)initWithFrame:(NSRect)frameRect
 {

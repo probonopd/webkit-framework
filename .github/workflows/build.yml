@@ -60,3 +60,6 @@ jobs:
             cd tests
             gmake
             ./obj/link-check
+            # A system's plugin folder (Library/WebKit/GStreamer) is searched.
+            mkdir -p "$(gnustep-config --variable=GNUSTEP_LOCAL_LIBRARY)/WebKit/GStreamer"
+            ./obj/link-check
