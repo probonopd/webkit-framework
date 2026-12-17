@@ -59,10 +59,9 @@ jobs:
             cd "$here"
             gmake GNUSTEP_INSTALLATION_DOMAIN=LOCAL DESTDIR=/tmp/stage
             libs=$(gnustep-config --variable=GNUSTEP_LOCAL_LIBRARIES)
-            readelf -d obj/WebKit.framework/Versions/0/libWebKit.so* 2>/dev/null | grep RUNPATH ||
-              readelf -d WebKit.framework/Versions/0/libWebKit.so* | grep RUNPATH
-            find . -name 'libWebKit.so*' -type f | head -1 | xargs readelf -d | grep RUNPATH | grep -q "$libs" ||
-              { echo "staged build: RUNPATH isn't $libs"; exit 1; }
+            rp=$(find . -name 'libWebKit.so*' -type f | head -1 | xargs readelf -d | grep RUNPATH)
+            echo "staged build: $rp"
+            case $rp in *"$libs"*) ;; *) echo "staged build: RUNPATH isn't $libs"; exit 1 ;; esac
             gmake clean
             cd /tmp/webkit-engine
             gmake install GNUSTEP_INSTALLATION_DOMAIN=LOCAL
