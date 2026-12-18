@@ -4,9 +4,11 @@
 #
 # relative-path.sh FROM TO: the path from folder FROM to folder TO, both
 # absolute, as ../../x/y ("." when they are the same). For RUNPATHs relative
-# to $ORIGIN (GNUmakefile).
-from=${1%/}
-to=${2%/}
+# to $ORIGIN (GNUmakefile). Repeated slashes count as one.
+from=$(printf '%s\n' "$1" | tr -s /)
+to=$(printf '%s\n' "$2" | tr -s /)
+from=${from%/}
+to=${to%/}
 up=
 while [ -n "$from" ]; do
     case "$to/" in
