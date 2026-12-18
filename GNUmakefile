@@ -9,8 +9,7 @@
 #   gmake install                     # LOCAL, or GNUSTEP_INSTALLATION_DOMAIN=...
 #
 # The engine is found through pkg-config in the domains' Libraries/pkgconfig
-# (or PKG_CONFIG_PATH): its .pc files bring the engine's own GLib and libsoup
-# and a RUNPATH to them.
+# (or PKG_CONFIG_PATH): its .pc files bring the engine's own GLib and libsoup.
 
 include $(GNUSTEP_MAKEFILES)/common.make
 
@@ -81,7 +80,31 @@ $(error the webkit-engine SDK ($(ENGINE_PC_FILE)) needs what pkg-config reports 
 endif
 endif
 
+# libWebKit finds the engine (and the GLib and libsoup in its runtime
+# folder) by RUNPATHs relative to itself, never by the folders it was built
+# against: a domain may be seen under another path (a server's /Local is a
+# client's /Network) or moved. The engine's .pc file adds an absolute
+# RUNPATH; it is left out.
+#
+# Where libWebKit ends up: the framework's Versions/0, or the folder for its
+# architecture in it (gnustep-make's when not flattened, or ENGINE_ARCH_DIR,
+# where NextBSD's Software.app moves it for a universal install); and the
+# link to it in the domain's Libraries, which is $ORIGIN where the loader
+# doesn't resolve links (glibc).
+comma := ,
+ENGINE_RUNTIMEDIR := $(shell PKG_CONFIG_PATH='$(ENGINE_PKG_CONFIG_PATH)' pkg-config --variable=runtimedir wpe-webkit-2.0)
+WEBKIT_ARCH_DIR = $(if $(ENGINE_ARCH_DIR),$(ENGINE_ARCH_DIR),$(if $(filter no,$(GNUSTEP_IS_FLATTENED)),$(GNUSTEP_TARGET_LDIR)))
+WEBKIT_VERSION_DIR = $(GNUSTEP_FRAMEWORKS)/WebKit.framework/Versions/$(WebKit_CURRENT_VERSION_NAME)
+WEBKIT_LIB_DIRS = $(WEBKIT_VERSION_DIR) \
+	$(if $(WEBKIT_ARCH_DIR),$(WEBKIT_VERSION_DIR)/$(WEBKIT_ARCH_DIR)) \
+	$(GNUSTEP_LIBRARIES)$(if $(WEBKIT_ARCH_DIR),/$(WEBKIT_ARCH_DIR))
+# The path from folder $(1) to folder $(2), both absolute: ../../x/y.
+relative_path = $(shell sh '$(CURDIR)/relative-path.sh' '$(1)' '$(2)')
+ENGINE_RUNPATHS = $(sort $(foreach d,$(WEBKIT_LIB_DIRS),$(foreach e,$(ENGINE_LIBDIR) $(ENGINE_RUNTIMEDIR),$$ORIGIN/$(call relative_path,$(d),$(e)))))
+ENGINE_RUNPATH_FLAGS = $(foreach r,$(ENGINE_RUNPATHS),-Wl$(comma)-rpath$(comma)'$(r)')
+ENGINE_LIBS_NO_RUNPATH = $(filter-out -Wl$(comma)-rpath$(comma)%,$(ENGINE_LIBS))
+
 WebKit_OBJCFLAGS += $(ENGINE_CFLAGS)
-WebKit_LIBRARIES_DEPEND_UPON += -Wl,-rpath,$(ENGINE_LIBDIR) $(ENGINE_LIBS) $(GUI_LIBS) $(FND_LIBS) $(OBJC_LIBS) $(SYSTEM_LIBS)
+WebKit_LIBRARIES_DEPEND_UPON += $(ENGINE_RUNPATH_FLAGS) $(ENGINE_LIBS_NO_RUNPATH) $(GUI_LIBS) $(FND_LIBS) $(OBJC_LIBS) $(SYSTEM_LIBS)
 
 include $(GNUSTEP_MAKEFILES)/framework.make
