@@ -93,11 +93,17 @@ endif
 # doesn't resolve links (glibc).
 comma := ,
 ENGINE_RUNTIMEDIR := $(shell PKG_CONFIG_PATH='$(ENGINE_PKG_CONFIG_PATH)' pkg-config --variable=runtimedir wpe-webkit-2.0)
+# The folders libWebKit is installed into, as they are once in place:
+# gnustep-make puts DESTDIR in front of them for a staged install (Software.app
+# stages every install), and a path worked out from the staging folder climbs
+# to / and names the domain again.
+WEBKIT_FRAMEWORKS = $(if $(DESTDIR),$(patsubst $(DESTDIR)%,%,$(GNUSTEP_FRAMEWORKS)),$(GNUSTEP_FRAMEWORKS))
+WEBKIT_LIBRARIES = $(if $(DESTDIR),$(patsubst $(DESTDIR)%,%,$(GNUSTEP_LIBRARIES)),$(GNUSTEP_LIBRARIES))
 WEBKIT_ARCH_DIR = $(if $(ENGINE_ARCH_DIR),$(ENGINE_ARCH_DIR),$(if $(filter no,$(GNUSTEP_IS_FLATTENED)),$(GNUSTEP_TARGET_LDIR)))
-WEBKIT_VERSION_DIR = $(GNUSTEP_FRAMEWORKS)/WebKit.framework/Versions/$(WebKit_CURRENT_VERSION_NAME)
+WEBKIT_VERSION_DIR = $(WEBKIT_FRAMEWORKS)/WebKit.framework/Versions/$(WebKit_CURRENT_VERSION_NAME)
 WEBKIT_LIB_DIRS = $(WEBKIT_VERSION_DIR) \
 	$(if $(WEBKIT_ARCH_DIR),$(WEBKIT_VERSION_DIR)/$(WEBKIT_ARCH_DIR)) \
-	$(GNUSTEP_LIBRARIES)$(if $(WEBKIT_ARCH_DIR),/$(WEBKIT_ARCH_DIR))
+	$(WEBKIT_LIBRARIES)$(if $(WEBKIT_ARCH_DIR),/$(WEBKIT_ARCH_DIR))
 # The path from folder $(1) to folder $(2), both absolute: ../../x/y.
 relative_path = $(shell sh '$(CURDIR)/relative-path.sh' '$(1)' '$(2)')
 ENGINE_RUNPATHS = $(sort $(foreach d,$(WEBKIT_LIB_DIRS),$(foreach e,$(ENGINE_LIBDIR) $(ENGINE_RUNTIMEDIR),$$ORIGIN/$(call relative_path,$(d),$(e)))))

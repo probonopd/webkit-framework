@@ -61,7 +61,12 @@ jobs:
             libs=$(gnustep-config --variable=GNUSTEP_LOCAL_LIBRARIES)
             rp=$(find . -name 'libWebKit.so*' -type f | head -1 | xargs readelf -d | grep RUNPATH)
             echo "staged build: $rp"
-            case $rp in *"$libs"*) ;; *) echo "staged build: RUNPATH isn't $libs"; exit 1 ;; esac
+            # Relative to libWebKit only: no staging folder, and no path that
+            # climbs to / to name the domain's folder (a server's /Local is a
+            # client's /Network).
+            case $rp in *'$ORIGIN'*) ;; *) echo "staged build: RUNPATH isn't relative to \$ORIGIN"; exit 1 ;; esac
+            case $rp in */tmp/stage*) echo "staged build: RUNPATH names the staging folder"; exit 1 ;; esac
+            case $rp in *"$libs"*) echo "staged build: RUNPATH names $libs"; exit 1 ;; esac
             gmake clean
             cd /tmp/webkit-engine
             gmake install GNUSTEP_INSTALLATION_DOMAIN=LOCAL
