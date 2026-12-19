@@ -34,10 +34,6 @@ typedef struct GSWebViewImpl {
     id               uiDelegate;          /* unretained, per AppKit convention */
     id               downloadDelegate;    /* unretained, per AppKit convention */
     NSMutableArray  *downloads;           /* the ones still running */
-    WPEClipboard    *clipboard;           /* owned by the display */
-    gint64           lastWPEClipboardCount;
-    NSInteger        lastPasteboardCount;
-    NSTimer         *clipboardTimer;      /* keeps the two clipboards in step */
 } GSWebViewImpl;
 
 #define IMPL ((GSWebViewImpl *)_impl)
@@ -132,7 +128,7 @@ static void setUpPersistentCookieStorage(void)
 @interface WebView (GSPrivate)
 - (void)_setUpWebView;
 - (void)_applyPreferences;
-- (void)_syncClipboard:(NSTimer *)timer;
+- (void)_runFileChooser:(NSValue *)request;
 - (WebKitWebView *)_createWebViewRelatedTo:(WebKitWebView *)related URI:(const char *)uri;
 - (void)_readyToShow;
 - (void)_close;
@@ -200,6 +196,18 @@ static gboolean onPermissionRequest(WebKitWebView *v, WebKitPermissionRequest *r
         webkit_permission_request_allow(request);
     else
         webkit_permission_request_deny(request);
+    return TRUE;
+}
+
+/* <input type=file>, or a page's own upload button. WebKit's default for WPE
+ * is to cancel it. The panel runs from the run loop, not inside this signal,
+ * which GLib's loop is delivering. */
+static gboolean onRunFileChooser(WebKitWebView *v, WebKitFileChooserRequest *request, gpointer data)
+{
+    (void)v;
+    [(WebView *)data performSelector:@selector(_runFileChooser:)
+                          withObject:[NSValue valueWithPointer:g_object_ref(request)]
+                          afterDelay:0];
     return TRUE;
 }
 
@@ -462,6 +470,99 @@ static void addDomainPluginFolders(void)
                  [[folders componentsJoinedByString:@":"] fileSystemRepresentation], TRUE);
 }
 
+/* Web pages have their own clipboard in WPE, which nothing else on the desktop
+ * can see. It is mirrored to and from AppKit's general pasteboard so a page's
+ * own copy buttons, and pasting into a page, work.
+ *
+ * Every view in the process shares the one WPE clipboard, so one object does
+ * this for all of them. When each view did it for itself, with counts of its
+ * own, one view's copy to WPE's clipboard looked like a page's copy to the
+ * next, which put it back on the pasteboard, which the first then saw as
+ * another program's: two tabs rewrote the pasteboard for ever, and put old
+ * text back over what had just been copied. */
+@interface GSWebClipboard : NSObject
++ (void)keepInStep:(WPEClipboard *)clipboard;
+@end
+
+static WPEClipboard *sClipboard;
+static gint64 sLastWPECount;
+static NSInteger sLastPasteboardCount;
+
+@implementation GSWebClipboard
+
++ (void)keepInStep:(WPEClipboard *)clipboard
+{
+    static NSTimer *timer;
+
+    if (!clipboard || clipboard == sClipboard)
+        return;
+    g_set_object(&sClipboard, clipboard);
+    sLastWPECount = wpe_clipboard_get_change_count(clipboard);
+    /* What is on the pasteboard already goes to the page's clipboard too. */
+    sLastPasteboardCount = -1;
+    if (!timer)
+        timer = [[NSTimer scheduledTimerWithTimeInterval:0.25
+                                                  target:self
+                                                selector:@selector(sync:)
+                                                userInfo:nil
+                                                 repeats:YES] retain];
+}
+
++ (NSString *)pageText
+{
+    /* Content set by a page in this process is held locally, where
+     * wpe_clipboard_read_text() does not see it, so ask for the content
+     * object first and only then fall back to reading a format. */
+    WPEClipboardContent *content = wpe_clipboard_get_content(sClipboard);
+    const char *local = content ? wpe_clipboard_content_get_text(content) : NULL;
+    if (local && *local)
+        return [NSString stringWithUTF8String:local];
+
+    char *readBack = wpe_clipboard_read_text(sClipboard, "text/plain;charset=utf-8", NULL);
+    if (!readBack)
+        readBack = wpe_clipboard_read_text(sClipboard, "text/plain", NULL);
+    NSString *text = readBack ? [NSString stringWithUTF8String:readBack] : nil;
+    g_free(readBack);
+    return text;
+}
+
+/* Only one direction runs per tick, so the two cannot chase each other. */
++ (void)sync:(NSTimer *)timer
+{
+    (void)timer;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    gint64 wpeCount = wpe_clipboard_get_change_count(sClipboard);
+
+    if (wpeCount != sLastWPECount) {
+        NSString *text = [self pageText];
+
+        sLastWPECount = wpeCount;
+        /* Already there: Copy in the menu puts the text on both. */
+        if ([text length] && ![text isEqualToString:[pb stringForType:NSStringPboardType]]) {
+            [pb declareTypes:[NSArray arrayWithObject:NSStringPboardType] owner:nil];
+            [pb setString:text forType:NSStringPboardType];
+        }
+        sLastPasteboardCount = [pb changeCount];
+        return;
+    }
+
+    NSInteger pbCount = [pb changeCount];
+    if (pbCount != sLastPasteboardCount) {
+        NSString *text = [pb stringForType:NSStringPboardType];
+
+        sLastPasteboardCount = pbCount;
+        if ([text length]) {
+            WPEClipboardContent *content = wpe_clipboard_content_new();
+            wpe_clipboard_content_set_text(content, [text UTF8String]);
+            wpe_clipboard_set_content(sClipboard, content);
+            wpe_clipboard_content_unref(content);
+            sLastWPECount = wpe_clipboard_get_change_count(sClipboard);
+        }
+    }
+}
+
+@end
+
 @implementation WebView
 
 + (void)initialize
@@ -546,6 +647,8 @@ static void addDomainPluginFolders(void)
                      G_CALLBACK(onURIChanged), self);
     g_signal_connect(IMPL->webView, "permission-request",
                      G_CALLBACK(onPermissionRequest), self);
+    g_signal_connect(IMPL->webView, "run-file-chooser",
+                     G_CALLBACK(onRunFileChooser), self);
     g_signal_connect(IMPL->webView, "notify::estimated-load-progress",
                      G_CALLBACK(onProgressChanged), self);
     g_signal_connect(IMPL->webView, "create",
@@ -560,21 +663,9 @@ static void addDomainPluginFolders(void)
     IMPL->downloads = [[NSMutableArray alloc] init];
     watchDownloads();
 
-    /* Web pages have their own clipboard in WPE, which nothing else on the
-     * desktop can see. Mirror it to and from AppKit's general pasteboard so a
-     * page's own copy buttons, and pasting into a page, work. */
     /* WebKit's pasteboard proxy uses the primary display's clipboard, which is
      * not always this view's display, so watch that one. */
-    IMPL->clipboard = wpe_display_get_clipboard(wpe_display_get_primary() ?: IMPL->display);
-    if (IMPL->clipboard) {
-        IMPL->lastWPEClipboardCount = wpe_clipboard_get_change_count(IMPL->clipboard);
-        IMPL->lastPasteboardCount = [[NSPasteboard generalPasteboard] changeCount];
-        IMPL->clipboardTimer = [[NSTimer scheduledTimerWithTimeInterval:0.25
-                                                                 target:self
-                                                               selector:@selector(_syncClipboard:)
-                                                               userInfo:nil
-                                                                repeats:YES] retain];
-    }
+    [GSWebClipboard keepInStep:wpe_display_get_clipboard(wpe_display_get_primary() ?: IMPL->display)];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(_preferencesChanged:)
@@ -602,8 +693,6 @@ static void addDomainPluginFolders(void)
         [IMPL->backForwardList release];
         [IMPL->preferences release];
         [IMPL->groupName release];
-        [IMPL->clipboardTimer invalidate];
-        [IMPL->clipboardTimer release];
         if (IMPL->webView)
             g_object_unref(IMPL->webView);
         if (IMPL->display)
@@ -1155,61 +1244,32 @@ static void onJSFinished(GObject *src, GAsyncResult *res, gpointer data)
         webkit_web_view_execute_editing_command(IMPL->webView, "Delete");
 }
 
-/* Copy what a page put on WPE's clipboard to the general pasteboard, and what
- * other applications put on the pasteboard back to the page's clipboard. Only
- * one direction runs per tick, so the two cannot chase each other. */
-- (void)_syncClipboard:(NSTimer *)timer
+/* ---- Uploads ---- */
+
+- (void)_runFileChooser:(NSValue *)value
 {
-    (void)timer;
-    if (!IMPL || !IMPL->clipboard)
-        return;
+    WebKitFileChooserRequest *request = WEBKIT_FILE_CHOOSER_REQUEST([value pointerValue]);
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
 
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
-    gint64 wpeCount = wpe_clipboard_get_change_count(IMPL->clipboard);
-
-    if (wpeCount != IMPL->lastWPEClipboardCount) {
-        IMPL->lastWPEClipboardCount = wpeCount;
-
-        /* Content set by a page in this process is held locally, where
-         * wpe_clipboard_read_text() does not see it, so ask for the content
-         * object first and only then fall back to reading a format. */
-        NSString *text = nil;
-        WPEClipboardContent *content = wpe_clipboard_get_content(IMPL->clipboard);
-        const char *local = content ? wpe_clipboard_content_get_text(content) : NULL;
-        char *readBack = NULL;
-
-        if (local && *local)
-            text = [NSString stringWithUTF8String:local];
-        else {
-            readBack = wpe_clipboard_read_text(IMPL->clipboard, "text/plain;charset=utf-8", NULL);
-            if (!readBack)
-                readBack = wpe_clipboard_read_text(IMPL->clipboard, "text/plain", NULL);
-            if (readBack && *readBack)
-                text = [NSString stringWithUTF8String:readBack];
+    [panel setCanChooseFiles:YES];
+    [panel setCanChooseDirectories:NO];
+    [panel setAllowsMultipleSelection:webkit_file_chooser_request_get_select_multiple(request)];
+    /* The page checks the types it asked for (accept=) itself. */
+    if ([panel runModalForTypes:nil] == NSOKButton && [[panel filenames] count] > 0) {
+        GPtrArray *files = g_ptr_array_new();
+        g_ptr_array_set_free_func(files, g_free);
+        for (NSString *file in [panel filenames]) {
+            /* The name's own bytes, with % escaped: WebKit decodes %xx. */
+            gchar **parts = g_strsplit([file fileSystemRepresentation], "%", -1);
+            g_ptr_array_add(files, g_strjoinv("%25", parts));
+            g_strfreev(parts);
         }
-
-        if ([text length]) {
-            [pb declareTypes:[NSArray arrayWithObject:NSStringPboardType] owner:nil];
-            [pb setString:text forType:NSStringPboardType];
-            IMPL->lastPasteboardCount = [pb changeCount];
-        }
-        if (readBack)
-            g_free(readBack);
-        return;
-    }
-
-    NSInteger pbCount = [pb changeCount];
-    if (pbCount != IMPL->lastPasteboardCount) {
-        IMPL->lastPasteboardCount = pbCount;
-        NSString *text = [pb stringForType:NSStringPboardType];
-        if ([text length]) {
-            WPEClipboardContent *content = wpe_clipboard_content_new();
-            wpe_clipboard_content_set_text(content, [text UTF8String]);
-            wpe_clipboard_set_content(IMPL->clipboard, content);
-            wpe_clipboard_content_unref(content);
-            IMPL->lastWPEClipboardCount = wpe_clipboard_get_change_count(IMPL->clipboard);
-        }
-    }
+        g_ptr_array_add(files, NULL);
+        webkit_file_chooser_request_select_files(request, (const gchar * const *)files->pdata);
+        g_ptr_array_free(files, TRUE);
+    } else
+        webkit_file_chooser_request_cancel(request);
+    g_object_unref(request);
 }
 
 /* ---- Text zoom ---- */
