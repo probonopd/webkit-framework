@@ -43,6 +43,7 @@ typedef struct GSWebViewImpl {
     cairo_surface_t *frame;     /* current frame: ARGB32 copy, or a dma-buf's pixmap */
     WPEBuffer       *frameBuffer; /* the dma-buf frame is, kept while shown */
     int              frameWidth, frameHeight;
+    double           deviceScale;   /* what WebKit was last told; 0 before the first time */
     WebView         *owner;     /* unretained back-pointer */
     id               frameLoadDelegate;  /* unretained, per AppKit convention */
     WebFrame        *mainFrame;
@@ -2454,11 +2455,33 @@ static guint keysymForNSEvent(NSEvent *e)
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 
+/* A point is more than a device pixel when the screen is scaled
+ * (GSScaleFactor). WebKit draws the page at the scale it is told, so that
+ * the frame has a pixel for every device pixel and is not stretched when it
+ * is drawn into the view. Page and input coordinates stay in points. */
+- (void)_updateDeviceScale
+{
+    NSWindow *window = [self window];
+    double scale = window ? [window userSpaceScaleFactor] : 1.0;
+
+    if (!IMPL || !IMPL->wpeView || scale <= 0.0 || scale == IMPL->deviceScale) {
+        return;
+    }
+    IMPL->deviceScale = scale;
+    wpe_toplevel_scale_changed(wpe_view_get_toplevel(IMPL->wpeView), scale);
+}
+
 - (void)viewDidMoveToWindow
 {
     [super viewDidMoveToWindow];
-    if ([self window])
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
+    if ([self window]) {
         [[self window] setAcceptsMouseMovedEvents:YES];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_updateDeviceScale)
+                                                     name:NSWindowDidChangeScreenNotification
+                                                   object:[self window]];
+        [self _updateDeviceScale];
+    }
 }
 
 /* ---- Navigation ---- */
